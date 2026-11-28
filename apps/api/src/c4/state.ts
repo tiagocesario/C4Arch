@@ -75,6 +75,31 @@ function normalizeEdge(value: unknown, index: number): StateEdge {
   };
 }
 
+function compareElements(a: StateElement, b: StateElement): number {
+  return a.id.localeCompare(b.id);
+}
+
+function compareEdges(a: StateEdge, b: StateEdge): number {
+  return (
+    a.from_id.localeCompare(b.from_id) ||
+    a.to_id.localeCompare(b.to_id) ||
+    a.label.localeCompare(b.label) ||
+    a.id.localeCompare(b.id)
+  );
+}
+
+/**
+ * Forma canônica do estado lógico. Elementos e arestas precisam da mesma
+ * ordenação no hash, no decoder e no projetor; caso contrário, a ordem de
+ * inserção/UUID pode fazer um snapshot íntegro parecer desatualizado.
+ */
+function canonicalizeDecodedState(decoded: DecodedState): DecodedState {
+  return {
+    elements: [...decoded.elements].sort(compareElements),
+    edges: [...decoded.edges].sort(compareEdges),
+  };
+}
+
 /** Decodifica o update Yjs em elementos/arestas normalizados e ordenados. */
 export function decodeModelState(state: Uint8Array): DecodedState {
   const doc = new Y.Doc();
@@ -89,18 +114,10 @@ export function decodeModelState(state: Uint8Array): DecodedState {
     if (!id) continue;
     elements.push(normalizeElement(id, value));
   }
-  elements.sort((a, b) => a.id.localeCompare(b.id));
 
   const edges = (doc.getArray('edges').toArray() as unknown[]).map(normalizeEdge);
-  edges.sort(
-    (a, b) =>
-      a.from_id.localeCompare(b.from_id) ||
-      a.to_id.localeCompare(b.to_id) ||
-      a.label.localeCompare(b.label) ||
-      a.id.localeCompare(b.id)
-  );
 
-  return { elements, edges };
+  return canonicalizeDecodedState({ elements, edges });
 }
 
 /** Cria o update Yjs a partir de um snapshot lógico (usado no restore). */
@@ -139,7 +156,8 @@ export function stateVectorOf(state: Uint8Array): Uint8Array {
 
 /** Hash estável do conteúdo lógico (independente da ordem/origem do update). */
 export function computeStateContentHash(decoded: DecodedState): string {
-  return `sha256:${createHash('sha256').update(stableStringify(decoded)).digest('hex')}`;
+  const canonical = canonicalizeDecodedState(decoded);
+  return `sha256:${createHash('sha256').update(stableStringify(canonical)).digest('hex')}`;
 }
 
 export function hashModelState(state: Uint8Array): string {

@@ -90,6 +90,19 @@ test('hash do estado é estável e independe da ordem de inserção no Yjs', () 
   assert.equal(hashModelState(updateA), hashModelState(updateB));
 });
 
+test('hash do estado independe da ordem lógica de elementos e arestas', () => {
+  const original = sampleState();
+  const reordered = {
+    elements: [...original.elements].reverse(),
+    edges: [...original.edges].reverse(),
+  };
+
+  assert.equal(
+    computeStateContentHash(original),
+    computeStateContentHash(reordered)
+  );
+});
+
 test('hash muda quando um campo relevante muda', () => {
   const first = sampleState();
   const second = sampleState();
