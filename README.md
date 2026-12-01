@@ -122,7 +122,9 @@ c4arch/
   com overrides) e `ADR-0024` (versionamento restaurável e persistência do
   estado colaborativo). Interoperabilidade: `ADR-0025` (PlantUML como formato de
   intercâmbio e pré-visualização renderizada na API). Integrações: `ADR-0026`
-  (envio de draw.io e DAS por HTTP para APIs de outros sistemas).
+  (envio de draw.io e DAS por HTTP para APIs de outros sistemas). Pastas:
+  `ADR-0027` (explorador com criação por botão direito, drag-and-drop e nome
+  único por nível).
 
 ## Login de desenvolvimento
 

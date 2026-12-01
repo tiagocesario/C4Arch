@@ -1,4 +1,4 @@
-# C4Arch — Product Requirements Document (PRD)
+﻿# C4Arch — Product Requirements Document (PRD)
 
 - **Versão:** 0.4.0 (revisada em 06/11/2026)
 - **Status:** MVP em estabilização
@@ -148,13 +148,27 @@ arquitetura em planilhas, apresentações e diagramas desatualizados.
 
 ### 5.6 Organizar pastas
 
-1. As pastas são ordenadas em árvore pelo `parent_id` (pai seguido dos filhos),
-   com indentação por profundidade.
-2. Mover uma pasta envia `PUT /api/folders/:id` com `parentId` (ou `null` para
-   a raiz); a UI atualiza o estado imediatamente e confirma com o servidor.
-3. Não é permitido selecionar a própria pasta ou um descendente como pai
-   (prevenção de ciclo).
-4. O filtro por nome ignora acentos e mantém ancestrais e descendentes
+1. As pastas são exibidas como um explorador: árvore por `parent_id` (pai
+   seguido dos filhos) com indentação por profundidade.
+2. A criação é feita no próprio local: **botão direito** em uma pasta abre o
+   menu com **Nova subpasta**, **Novo modelo aqui**, **Renomear** e **Excluir**;
+   o botão direito na área vazia (ou **+ Nova pasta**) cria no nível raiz. Não
+   existe mais a escolha explícita entre "pasta raiz" e "subpasta".
+   Há ainda dois caminhos explícitos: selecionar a pasta e usar **+ Nova
+   subpasta** na barra de ferramentas, ou o atalho **＋** na própria linha da
+   pasta (o **⋯** abre o mesmo menu com o botão esquerdo).
+3. Arrastar uma pasta sobre outra a move para aquele nível; soltar na área
+   vazia devolve a pasta à raiz (`PUT /api/folders/:id` com `parentId`).
+4. Arrastar um modelo sobre uma pasta o vincula àquele nível
+   (`PUT /api/models/:id` com `folderId`); soltar na área vazia o desvincula
+   (`folderId = null`).
+5. Renomear é inline: clique duplo no nome da pasta (ou **Renomear** no menu)
+   abre um campo na própria linha; `Enter` confirma e `Esc` cancela.
+6. Não é permitido mover uma pasta para dentro dela mesma ou de um descendente
+   (prevenção de ciclo, validada no cliente e na API).
+7. Nomes são únicos por nível (mesmo pai), permitindo repetir "API" em pastas
+   diferentes.
+8. O filtro por nome ignora acentos e mantém ancestrais e descendentes
    visíveis para preservar o contexto da hierarquia.
 
 ### 5.7 Importar modelos
@@ -240,7 +254,7 @@ arquitetura em planilhas, apresentações e diagramas desatualizados.
 | RF-19 | Vincular novo tipo de diagrama ao mesmo modelo (`models.diagrams` JSONB), sem duplicar tipo nem criar novo modelo | Entregue |
 | RF-20 | Navegar entre tipos de diagrama no preview e evoluir contexto → container → componente → código | Entregue |
 | RF-21 | Persistir e restaurar a tela atual no F5 (modo, modelo/preview e tipo de diagrama) | Entregue |
-| RF-22 | Hierarquia de pastas em árvore, movimentação para pai/raiz e prevenção de ciclos | Entregue |
+| RF-22 | Explorador de pastas em árvore: criação por botão direito, arrastar pastas e modelos entre níveis, renomear inline, nomes únicos por nível e prevenção de ciclos | Entregue |
 | RF-23 | Importar um ou vários modelos de arquivo/pasta local, Google Drive (link público de arquivo) ou outra URL, com detecção de tipo e relatório por item | Entregue |
 | RF-24 | Gerar e regenerar o DAS automaticamente a partir de todos os tipos de diagrama do modelo, incluindo modelos antigos no startup | Entregue |
 | RF-25 | Importar/exportar C4-PlantUML, criar modelos a partir de templates e pré-visualizar o SVG renderizado no painel de código, que abre automaticamente em modelos criados/importados via PlantUML e pelo botão **Editar código (PlantUML)** da lista | Entregue |
@@ -353,9 +367,14 @@ Mensagens do servidor:
       sem voltar à lista.
 - [x] Mover uma subpasta para a raiz grava `parent_id = NULL` e a UI reflete a
       nova posição da árvore.
+- [x] Criar pasta/subpasta pelo botão direito, pela barra (+ Nova subpasta) ou
+      pelo atalho ＋ da linha, sem escolher explicitamente entre raiz e
+      subpasta; arrastar move a pasta de nível.
+- [x] Arrastar um modelo sobre uma pasta grava `folderId` e soltar no vazio o
+      desvincula; renomear pasta é inline (duplo clique / menu).
 - [x] O filtro de pastas funciona ao digitar, ignora acentos e mantém
       ancestrais/descendentes visíveis.
-- [x] Seletores de pasta (criação, edição e movimentação) exibem a hierarquia
+- [x] Seletores de pasta (criação e edição de modelos) exibem a hierarquia
       com indentação por profundidade, sem duplicação de nomes.
 - [x] Painel de pastas com visualização expansível (expandir/recolher) e ícones
       objetivos para pasta, modelo e ações.

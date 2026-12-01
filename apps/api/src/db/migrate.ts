@@ -478,6 +478,19 @@ export const migrations: Migration[] = [
     name: 'Integrações com APIs de outros sistemas',
     statements: integrationSchemaQueries,
   },
+  {
+    // A hierarquia de pastas funciona como um explorador: nomes únicos por
+    // nível (irmãos), e não mais por organização. Assim é possível ter
+    // "API" dentro de "Frontend" e "API" dentro de "Backend".
+    id: '005-folder-hierarchy',
+    name: 'Hierarquia de pastas livre (nome único por nível)',
+    statements: [
+      `ALTER TABLE folders DROP CONSTRAINT IF EXISTS folders_org_name_key`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_folders_org_parent_name
+         ON folders (org_id, COALESCE(parent_id, '00000000-0000-0000-0000-000000000000'::uuid), name)`,
+    ],
+    tolerateErrors: true,
+  },
 ];
 
 const SCHEMA_MIGRATIONS_TABLE = `

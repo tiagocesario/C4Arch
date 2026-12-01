@@ -141,7 +141,7 @@ negócio e os critérios de aceite de produto estão no PRD.
 | RF-19 | Novo tipo de diagrama no mesmo modelo (`models.diagrams` JSONB) | Entregue | `POST /api/models/:id/diagrams` |
 | RF-20 | Navegação entre tipos e evolução contexto→container→componente→código | Entregue | `web/src/App.tsx`, abas de preview |
 | RF-21 | Persistência/restauração da tela no F5 | Entregue | `localStorage` `c4arch_view` |
-| RF-22 | Pastas em árvore, movimento pai/raiz e prevenção de ciclos | Entregue | `folders.controller`, UI |
+| RF-22 | Explorador de pastas: criação por botão direito, arrastar pastas e modelos entre níveis, renomear inline, nomes únicos por nível e prevenção de ciclos | Entregue | `folders.controller`, migração 005, UI |
 | RF-23 | Importação em lote (arquivo/pasta/Drive/URL) com detecção de tipo | Entregue | `imports`, `model-import`, `security/url.ts` |
 | RF-24 | DAS automático a partir de todos os diagramas, inclusive no startup | Entregue | `c4/das-service.ts`, `c4/das-canonical.ts` |
 | RF-25 | C4-PlantUML: importar/exportar, templates, preview SVG e painel de código | Entregue | `c4/plantuml-*`, `plantuml.controller` |
@@ -233,7 +233,9 @@ implantação de referência (4 vCPU, 8 GB RAM, PostgreSQL no mesmo host/rede).
   `SET NULL` para referências opcionais (`folder_id`, `app_id`, `service_id`).
 - `model_relationships.source_id <> target_id` (CHECK).
 - `UNIQUE (model_id, identifier)` em `model_elements`, `UNIQUE (model_id, key)`
-  em `model_views`, `UNIQUE (org_id, name)` em pastas/apps/serviços.
+  em `model_views`, `UNIQUE (org_id, name)` em apps/serviços e
+  `UNIQUE (org_id, COALESCE(parent_id, …), name)` em pastas (nome único por
+  nível, permitindo repetir o nome em ramos diferentes).
 - `UNIQUE (model_id, content_hash)` impede versões duplicadas.
 - IDs são UUID v4; caminhos de storage só aceitam UUID validado.
 
