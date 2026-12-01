@@ -140,7 +140,7 @@ test(
       // 1. Projetor em sombra: estado Yjs e canônico batem após o backfill.
       const shadow = await projectModel(modelId, { mode: 'shadow' });
       assert.equal(shadow.ok, true, JSON.stringify(shadow.divergences, null, 2));
-      assert.equal(shadow.skipped, false);
+      assert.equal(shadow.skipped, false, JSON.stringify(shadow, null, 2));
 
       // 2. Divergência detectada sem escrever.
       await pool.query(

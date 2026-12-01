@@ -243,16 +243,15 @@ preview.
 
 Aplicar o código atualiza o modelo canônico e também o documento colaborativo: o
 painel envia `replaceModel` pelo WebSocket (conexão principal no editor ou uma
-conexão dedicada quando veio da lista) e a API invalida o `model_state` daquele
-modelo. Essa etapa evita que o realtime reabra com o snapshot Yjs antigo ou que o
-projetor sobrescreva no Postgres o conteúdo aplicado.
+conexão dedicada quando veio da lista) e a API substitui o `model_state` durável
+na mesma transação da importação, incrementando a revisão CAS. Essa etapa evita
+que o realtime reabra com o snapshot Yjs antigo ou que um flush desatualizado
+sobrescreva no Postgres o conteúdo aplicado.
 
-A sincronização também ocorre no sentido inverso: ao salvar no editor draw.io
-(`POST /api/models/:id/drawio/import`), a API executa `syncModelFromDrawio`, que
-faz upsert dos elementos e relações no modelo canônico/legado (casados por
-nome/kind e origem/destino), regenera o DAS e invalida o estado colaborativo.
-Assim, componentes inseridos/editados no draw.io se refletem automaticamente no
-código C4-PlantUML gerado.
+O XML salvo no editor draw.io (`POST /api/models/:id/drawio/import`) é mantido
+como artefato da visualização e não altera o modelo canônico. A escrita reversa
+depende do adapter de views previsto na ADR-0022, que deve resolver identidade
+por `c4archElementId`, hierarquia, layout e concorrência com o Yjs.
 ---
 
 ## 7. Visão de componentes (C4 — Nível 3)
@@ -523,9 +522,9 @@ Ver `.env.example`. Principais: `JWT_SECRET`, `POSTGRES_*`, `CORS_ORIGIN`,
 | 1.2.0 | 06/11/2026 | Time C4Arch | DAS coerente com os desenhos draw.io: parser de objetos/comprimidos/placeholders, enriquecimento por apps/serviços e formatação em tabelas na pré-visualização/PDF |
 | 1.3.0 | 14/11/2026 | Time C4Arch | Intercâmbio por C4-PlantUML (importação, exportação e templates), painel de código com pré-visualização renderizada pela API e serviço `plantuml` no Compose (ADR-0025) |
 | 1.3.1 | 16/11/2026 | Time C4Arch | Exportação usa o include C4 local, erros de sintaxe do PlantUML chegam como diagrama no painel, entrada **Editar código (PlantUML)** na lista e CSP libera `blob:` para a pré-visualização |
-| 1.3.2 | 16/11/2026 | Time C4Arch | Aplicar PlantUML passa a sincronizar o documento colaborativo (`replaceModel` via WS) e invalida `model_state`, evitando reabrir com snapshot antigo ou perder o código aplicado no projetor |
+| 1.3.2 | 16/11/2026 | Time C4Arch | Aplicar PlantUML passa a sincronizar o documento colaborativo (`replaceModel` via WS) e atualiza `model_state` com revisão CAS, evitando reabrir com snapshot antigo ou perder o código aplicado no projetor |
 | 1.3.3 | 25/11/2026 | Time C4Arch | Modelos PlantUML passam a usar os ícones/shapes oficiais do C4 nas duas visualizações: pré-visualização (`ensureC4Include` + boundaries oficiais) e draw.io (`mxgraph.c4.person2`, cores do c4model.com, rótulos com placeholders, boundaries pontilhadas, relações C4); DAS regenerado e botão DAS disponível em todos os cards de modelo |
-| 1.3.4 | 25/11/2026 | Time C4Arch | Sincronização draw.io → modelo: ao salvar no draw.io, elementos e relações são sincronizados (upsert por nome/kind), o modelo canônico/legado e o DAS são atualizados e o estado colaborativo é invalidado, de modo que o código C4-PlantUML é regenerado automaticamente; corrigido `ORDER BY` inválido em `elements` |
+| 1.3.4 | 25/11/2026 | Time C4Arch | Removido o caminho draw.io → modelo: o upsert por nome/kind não preservava identidade, hierarquia, layout nem atomicidade e conflitava com a fonte única canônica (ADR-0021/0022); corrigido `ORDER BY` inválido em `elements` |
 ---
 
 ## Anexo A — Como inserir a imagem do draw.io

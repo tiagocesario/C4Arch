@@ -322,10 +322,10 @@ Resultado: 5 elementos (a fronteira `loja` vira um `software_system` pai de
   permite editar e aplica com `mode: 'replace'`; avisa sobre alterações não
   aplicadas.
 
-- **`DrawioController.import`** agora chama `syncModelFromDrawio`: elementos e
-  relaÃ§Ãµes do XML salvo sÃ£o sincronizados (upsert) no modelo, o DAS Ã©
-  regenerado e o estado colaborativo Ã© invalidado. Componentes inseridos no
-  draw.io aparecem automaticamente no cÃ³digo PlantUML.
+- **`DrawioController.import`** mantém o XML como artefato da visualização e
+  regenera o DAS; ele não altera o modelo canônico. A escrita reversa depende do
+  adapter de views da ADR-0022, com identidade estável, hierarquia, layout e
+  coordenação com o Yjs.
 - O canvas Ã© sincronizado pela operaÃ§Ã£o realtime `replaceModel` apÃ³s a
   importaÃ§Ã£o; a API tambÃ©m atualiza o `model_state` durÃ¡vel com o snapshot
   persistido e devolve esse snapshot na resposta. Uma falha na releitura dos
