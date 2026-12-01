@@ -75,8 +75,9 @@ import { C4_MODEL_TYPES } from './services/types';
 import type { UserRole } from './types/user';
 import UserManagement from './pages/UserManagement';
 import GroupManagement from './pages/GroupManagement';
+import { IntegrationsPage } from './pages/IntegrationsPage';
 
-type Mode = 'files' | 'edit' | 'users' | 'groups' | 'catalog' | 'domains';
+type Mode = 'files' | 'edit' | 'users' | 'groups' | 'catalog' | 'domains' | 'integrations';
 
 const inputStyle: CSSProperties = {
   padding: '8px',
@@ -108,6 +109,38 @@ const dangerButtonStyle: CSSProperties = {
 };
 
 const smallMuted: CSSProperties = { fontSize: 12, color: '#7b8290' };
+
+// Item do menu de contexto do explorador de pastas.
+const menuItemStyle: CSSProperties = {
+  padding: '8px 12px',
+  fontSize: 13,
+  color: '#e8eaed',
+  borderRadius: 4,
+  cursor: 'pointer',
+  userSelect: 'none',
+};
+
+// Botão de ação compacto exibido na linha de cada pasta (criar subpasta, menu).
+const folderActionStyle: CSSProperties = {
+  padding: '0 6px',
+  height: 22,
+  minWidth: 22,
+  background: 'transparent',
+  color: '#94a3b8',
+  border: '1px solid transparent',
+  borderRadius: 4,
+  cursor: 'pointer',
+  fontSize: 14,
+  lineHeight: '20px',
+};
+
+function highlightMenuItem(event: React.MouseEvent<HTMLDivElement>) {
+  event.currentTarget.style.background = '#2a2f3a';
+}
+
+function resetMenuItem(event: React.MouseEvent<HTMLDivElement>) {
+  event.currentTarget.style.background = 'transparent';
+}
 
 const statusLabel: Record<ModelStatus, string> = { draft: 'Rascunho', final: 'Final' };
 
@@ -223,7 +256,6 @@ export default function App() {
   const [services, setServices] = useState<ServiceObject[]>([]);
 
   const [showCreateModel, setShowCreateModel] = useState(false);
-  const [fileCreateType, setFileCreateType] = useState<'folder' | 'model'>('folder');
   const [creatingModel, setCreatingModel] = useState(false);
   const [createModelError, setCreateModelError] = useState<string | null>(null);
   const [newModelTitle, setNewModelTitle] = useState('');
@@ -285,6 +317,21 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [folderFilter, setFolderFilter] = useState<string>('all');
   const [folderSearch, setFolderSearch] = useState('');
+  // Menu de contexto (botão direito) do explorador de pastas. `folderId: null`
+  // significa que o clique ocorreu na área vazia (criação na raiz).
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; folderId: string | null } | null>(null);
+  // Criação inline de pasta/subpasta, como no Windows Explorer.
+  const [inlineCreate, setInlineCreate] = useState<{ parentId: string | null } | null>(null);
+  const [inlineCreateName, setInlineCreateName] = useState('');
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [recentFolderId, setRecentFolderId] = useState<string | null>(null);
+  // Arrastar modelos entre pastas e renomear pastas inline.
+  const [dragKind, setDragKind] = useState<'folder' | 'model' | null>(null);
+  const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  // Evita que o blur do campo dispare um segundo PUT depois de Enter/Esc.
+  const renameSettledRef = useRef(false);
   const [expandedFolderIds, setExpandedFolderIds] = useState<Set<string>>(new Set());
   const toggleFolderView = (id: string) => {
     setExpandedFolderIds((previous) => {
@@ -294,6 +341,28 @@ export default function App() {
       return next;
     });
   };
+
+  // Destaca por alguns segundos a pasta recém-criada.
+  useEffect(() => {
+    if (!recentFolderId) return;
+    const timer = window.setTimeout(() => setRecentFolderId(null), 2500);
+    return () => window.clearTimeout(timer);
+  }, [recentFolderId]);
+
+  // Fecha o menu de contexto ao clicar fora ou pressionar Esc.
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [contextMenu]);
   // Ordena as pastas em árvore (pai seguido dos filhos) para que a hierarquia
   // fique visível e estável após mover uma subpasta para a raiz.
   const folderTree = (() => {
@@ -398,6 +467,126 @@ export default function App() {
   // Resolve o nome da pasta. precisa existir antes de `filteredModels`.
   function folderName(id?: string | null): string {
     return folders.find((folder) => folder.id === id)?.name ?? 'Sem pasta';
+  }
+
+  // -------------------------------------------------------------------------
+  // Explorador de pastas (hierarquia livre, como no Windows Explorer)
+  // -------------------------------------------------------------------------
+
+  async function refreshFolders() {
+    setFolders(await listFolders(orgId));
+  }
+
+  // Abre o campo de criação inline. A pasta criada herda o nível do local
+  // clicado — não há mais um seletor dizendo se é raiz ou subpasta.
+  function startCreateFolder(parentId: string | null) {
+    setContextMenu(null);
+    setInlineCreate({ parentId });
+    setInlineCreateName('');
+    if (parentId) {
+      setExpandedFolderIds((previous) => new Set(previous).add(parentId));
+    }
+  }
+
+  async function submitCreateFolder() {
+    const name = inlineCreateName.trim();
+    if (!inlineCreate || !name) {
+      setInlineCreate(null);
+      return;
+    }
+    try {
+      const created = await createFolder({ orgId, name, parentId: inlineCreate.parentId });
+      setInlineCreate(null);
+      setInlineCreateName('');
+      setSelectedFolderId(created.id);
+      setRecentFolderId(created.id);
+      await refreshFolders();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // Renomear inline, como no Explorer: o nome vira um campo editável na própria
+  // linha da pasta (sem janela do navegador).
+  function startRenameFolder(folder: Folder) {
+    setContextMenu(null);
+    renameSettledRef.current = false;
+    setRenamingFolderId(folder.id);
+    setRenameValue(folder.name);
+  }
+
+  async function submitRenameFolder(folder: Folder) {
+    if (renameSettledRef.current) return;
+    renameSettledRef.current = true;
+    if (renamingFolderId !== folder.id) return;
+    const name = renameValue.trim();
+    if (!name || name === folder.name) {
+      setRenamingFolderId(null);
+      setRenameValue('');
+      return;
+    }
+    try {
+      await updateFolder(folder.id, { name });
+      setRenamingFolderId(null);
+      setRenameValue('');
+      await refreshFolders();
+      setError(null);
+    } catch (err) {
+      // Mantém o campo aberto para o usuário corrigir o nome.
+      renameSettledRef.current = false;
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // Move um modelo para uma pasta (ou para fora de qualquer pasta, com `null`)
+  // via arrastar-e-soltar.
+  async function moveModelToFolder(modelId: string, folderId: string | null) {
+    const model = models.find((item) => item.id === modelId);
+    if (!model) return;
+    if ((model.folderId ?? null) === folderId) return;
+    try {
+      await updateModel(modelId, { folderId });
+      await refreshModels();
+      if (folderId) {
+        setExpandedFolderIds((previous) => new Set(previous).add(folderId));
+      }
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function removeFolder(folder: Folder) {
+    setContextMenu(null);
+    if (!window.confirm('Excluir a pasta "' + folder.name + '" e seu conteúdo?')) return;
+    try {
+      await deleteFolder(folder.id);
+      setSelectedFolderId((current) => (current === folder.id ? null : current));
+      await refreshFolders();
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  // Move uma pasta para outro nível via arrastar-e-soltar. `null` significa
+  // soltar na área vazia = raiz. O servidor também valida ciclos.
+  async function moveFolder(folderId: string, newParentId: string | null) {
+    const folder = folders.find((item) => item.id === folderId);
+    if (!folder || folderId === newParentId) return;
+    if ((folder.parentId ?? null) === newParentId) return;
+    if (newParentId && descendantIds(folderId).has(newParentId)) return;
+    try {
+      await updateFolder(folderId, { parentId: newParentId });
+      await refreshFolders();
+      if (newParentId) {
+        setExpandedFolderIds((previous) => new Set(previous).add(newParentId));
+      }
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -631,6 +820,14 @@ export default function App() {
     if (loggedIn && mode === 'users' && currentRole !== 'owner') {
       setMode('files');
     }
+    if (
+      loggedIn &&
+      mode === 'integrations' &&
+      currentRole !== 'owner' &&
+      currentRole !== 'editor'
+    ) {
+      setMode('files');
+    }
   }, [loggedIn, mode, currentRole]);
 
   useEffect(() => {
@@ -719,7 +916,7 @@ export default function App() {
     }
   }
 
-  async function openCreateModel() {
+  async function openCreateModel(folderId: string | null = null) {
     if (!loggedIn) {
       setError('Faça login primeiro para criar modelos.');
       return;
@@ -739,7 +936,7 @@ export default function App() {
     }
     setNewModelTitle('');
     setNewModelDescription('');
-    setNewModelFolderId(null);
+    setNewModelFolderId(folderId);
     setNewModelC4Type('container');
     setNewModelC4Scope('');
     setNewModelParentId(null);
@@ -1534,6 +1731,9 @@ export default function App() {
             <nav style={{ width: 180, padding: '12px 8px', borderRight: '1px solid #2a2f3a', display: 'flex', flexDirection: 'column', gap: '6px', background: '#111318' }}>
             <button onClick={() => setMode('files')} style={{ ...buttonStyle, background: mode === 'files' ? '#2a2f3a' : 'transparent', border: '1px solid #2a2f3a', width: '100%' }}>Arquivos</button>
             <button onClick={() => setMode('catalog')} style={{ ...buttonStyle, background: mode === 'catalog' ? '#2a2f3a' : 'transparent', border: '1px solid #2a2f3a', width: '100%' }}>Catálogo</button>
+            {(currentRole === 'owner' || currentRole === 'editor') && (
+              <button onClick={() => setMode('integrations')} style={{ ...buttonStyle, background: mode === 'integrations' ? '#2a2f3a' : 'transparent', border: '1px solid #2a2f3a', width: '100%' }}>Integrações</button>
+            )}
             {currentRole === 'owner' && (
               <button onClick={() => setMode('users')} style={{ ...buttonStyle, background: mode === 'users' ? '#2a2f3a' : 'transparent', border: '1px solid #2a2f3a', width: '100%' }}>Usuários</button>
             )}
@@ -1605,18 +1805,7 @@ export default function App() {
             <>
               <div style={{ padding: '12px 16px', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
                 {isWriter && (
-                  <select
-                    value={fileCreateType}
-                    onChange={(e) => setFileCreateType(e.target.value as 'folder' | 'model')}
-                    style={inputStyle}
-                    title="Tipo de item a criar"
-                  >
-                    <option value="folder">Pasta</option>
-                    <option value="model">Modelo</option>
-                  </select>
-                )}
-                {isWriter && fileCreateType === 'model' && (
-                  <button onClick={openCreateModel} style={primaryButtonStyle}>+ Novo modelo</button>
+                  <button onClick={() => void openCreateModel()} style={primaryButtonStyle}>+ Novo modelo</button>
                 )}
                 {isWriter && (
                   <button onClick={openImportModels} style={buttonStyle} title="Importar modelos de arquivos, Google Drive ou URL">
@@ -1872,42 +2061,111 @@ export default function App() {
             </div>
           )}
 
+          {mode === 'integrations' && (currentRole === 'owner' || currentRole === 'editor') && (
+            <IntegrationsPage orgId={orgId} models={models} currentRole={currentRole} />
+          )}
+
           {mode === 'files' && (
-            <div style={{ padding: '16px' }}>
-              <h2 style={{ marginTop: 0 }}>Pastas</h2>
-              <input
-                type="text"
-                placeholder="Filtrar pasta por nome..."
-                value={folderSearch}
-                onChange={(e) => setFolderSearch(e.target.value)}
-                style={{ ...inputStyle, width: '100%', maxWidth: 320, marginBottom: 12 }}
-              />
-              {isWriter && fileCreateType === 'folder' && (
-                <div style={{ display: 'flex', gap: '8px', marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <input id="folder-name" placeholder="Nome da pasta" style={inputStyle} />
-                  <select id="folder-parent" style={inputStyle}>
-                    <option value="">Pasta raiz</option>
-                    {folderTree.map((f) => (
-                      <option key={f.id} value={f.id}>{'\u00a0'.repeat(folderDepth(f) * 2)}{f.name}</option>
-                    ))}
-                  </select>
+            <div
+              style={{ padding: '16px', minHeight: '100%', position: 'relative' }}
+              onClick={() => {
+                setContextMenu(null);
+              }}
+              onContextMenu={(e) => {
+                if (!isWriter) return;
+                e.preventDefault();
+                setContextMenu({ x: e.clientX, y: e.clientY, folderId: null });
+              }}
+              onDragOver={(e) => {
+                if (!isWriter) return;
+                e.preventDefault();
+              }}
+              onDrop={(e) => {
+                if (!isWriter) return;
+                e.preventDefault();
+                const draggedFolder = e.dataTransfer.getData('text/folder-id');
+                const draggedModel = e.dataTransfer.getData('text/model-id');
+                setDropTargetId(null);
+                setDragKind(null);
+                if (draggedFolder) void moveFolder(draggedFolder, null);
+                else if (draggedModel) void moveModelToFolder(draggedModel, null);
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                <h2 style={{ margin: 0 }}>Explorador</h2>
+                {isWriter && (
                   <button
-                    onClick={async () => {
-                      const name = (document.getElementById('folder-name') as HTMLInputElement)?.value;
-                      const parentId = (document.getElementById('folder-parent') as HTMLSelectElement)?.value || null;
-                      if (!name) return;
-                      await createFolder({ orgId, name, parentId });
-                      setFolders(await listFolders(orgId));
-                      const input = document.getElementById('folder-name') as HTMLInputElement;
-                      if (input) input.value = '';
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startCreateFolder(null);
                     }}
-                    style={primaryButtonStyle}
+                    style={buttonStyle}
+                    title="Criar uma pasta no nível atual"
                   >
-                    Criar
+                    + Nova pasta
                   </button>
-                </div>
-              )}
-              <div style={{ display: 'grid', gap: 8 }}>
+                )}
+                {isWriter && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (selectedFolderId) startCreateFolder(selectedFolderId);
+                    }}
+                    style={{
+                      ...primaryButtonStyle,
+                      opacity: selectedFolderId ? 1 : 0.55,
+                      cursor: selectedFolderId ? 'pointer' : 'not-allowed',
+                    }}
+                    disabled={!selectedFolderId}
+                    title={
+                      selectedFolderId
+                        ? `Criar uma subpasta em “${folderName(selectedFolderId)}”`
+                        : 'Selecione uma pasta na árvore para criar uma subpasta'
+                    }
+                  >
+                    + Nova subpasta
+                  </button>
+                )}
+                {selectedFolderId && (
+                  <span style={smallMuted}>
+                    em “{folderName(selectedFolderId)}”
+                  </span>
+                )}
+                <input
+                  type="text"
+                  placeholder="Filtrar por nome..."
+                  value={folderSearch}
+                  onChange={(e) => setFolderSearch(e.target.value)}
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ ...inputStyle, width: 220, marginLeft: 'auto' }}
+                />
+              </div>
+              <p style={{ ...smallMuted, marginTop: 0 }}>
+                Clique em uma pasta para selecioná-la e use <strong>+ Nova subpasta</strong>, ou clique
+                com o botão direito em qualquer pasta. Arraste pastas sobre outras para reorganizar e
+                arraste modelos para movê-los entre pastas. Dê um clique duplo no nome para renomear.
+              </p>
+              <div style={{ display: 'grid', gap: 6 }}>
+                {inlineCreate && inlineCreate.parentId === null && (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '4px 8px' }}>
+                    <span aria-hidden="true">{'\u{1F4C1}'}</span>
+                    <span style={{ ...smallMuted, whiteSpace: 'nowrap' }}>Nova pasta:</span>
+                    <input
+                      autoFocus
+                      value={inlineCreateName}
+                      placeholder="Nome da pasta"
+                      onChange={(e) => setInlineCreateName(e.target.value)}
+                      onClick={(e) => e.stopPropagation()}
+                      onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void submitCreateFolder();
+                        if (e.key === 'Escape') setInlineCreate(null);
+                      }}
+                      onBlur={() => void submitCreateFolder()}
+                      style={{ ...inputStyle, flex: 1, maxWidth: 320 }}
+                    />
+                  </div>
+                )}
                 {visibleFolders.map((folder) => {
                   const linkedModels = models.filter((item) => item.folderId === folder.id);
                   const expanded =
@@ -1915,102 +2173,188 @@ export default function App() {
                       ? true
                       : expandedFolderIds.has(folder.id);
                   const hasChildren = linkedModels.length > 0 || folders.some((item) => item.parentId === folder.id);
+                  const depth = folderDepth(folder);
                   return (
-                    <div key={folder.id} style={{ background: '#1a1d27', border: '1px solid #2a2f3a', borderRadius: 8, padding: 12, marginLeft: folderDepth(folder) * 24, borderLeft: folderDepth(folder) > 0 ? '2px solid #3b82f6' : '1px solid #2a2f3a' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <div
-                          onClick={() => toggleFolderView(folder.id)}
-                          style={{ cursor: 'pointer', flex: 1, minWidth: 180, display: 'flex', alignItems: 'center', gap: 8 }}
-                          title="Clique para expandir/recolher o conteudo da pasta"
-                        >
-                          <span style={{ color: '#94a3b8', fontFamily: 'monospace', width: 12, textAlign: 'center' }}>
-                            {hasChildren ? (expanded ? '\u25BE' : '\u25B8') : '\u2022'}
+                    <div
+                      key={folder.id}
+                      draggable={isWriter}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData('text/folder-id', folder.id);
+                        e.dataTransfer.effectAllowed = 'move';
+                        setDragKind('folder');
+                      }}
+                      onDragEnd={() => {
+                        setDropTargetId(null);
+                        setDragKind(null);
+                      }}
+                      onDragOver={(e) => {
+                        if (!isWriter) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (dropTargetId !== folder.id) setDropTargetId(folder.id);
+                      }}
+                      onDragLeave={() => setDropTargetId((current) => (current === folder.id ? null : current))}
+                      onDrop={(e) => {
+                        if (!isWriter) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const draggedFolder = e.dataTransfer.getData('text/folder-id');
+                        const draggedModel = e.dataTransfer.getData('text/model-id');
+                        setDropTargetId(null);
+                        setDragKind(null);
+                        if (draggedFolder) void moveFolder(draggedFolder, folder.id);
+                        else if (draggedModel) void moveModelToFolder(draggedModel, folder.id);
+                      }}
+                      onContextMenu={(e) => {
+                        if (!isWriter) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setContextMenu({ x: e.clientX, y: e.clientY, folderId: folder.id });
+                      }}
+                      style={{
+                        marginLeft: depth * 18,
+                        borderLeft: depth > 0 ? '2px solid #3b82f6' : '1px solid transparent',
+                        outline:
+                          dropTargetId === folder.id
+                            ? `2px solid ${dragKind === 'model' ? '#22c55e' : '#3b82f6'}`
+                            : selectedFolderId === folder.id
+                              ? '1px solid #475569'
+                              : 'none',
+                        borderRadius: 6,
+                        background:
+                          dropTargetId === folder.id
+                            ? '#1e293b'
+                            : recentFolderId === folder.id
+                              ? '#14532d'
+                              : selectedFolderId === folder.id
+                                ? '#1f2937'
+                                : 'transparent',
+                      }}
+                    >
+                      <div
+                        onClick={() => {
+                          setSelectedFolderId(folder.id);
+                          toggleFolderView(folder.id);
+                        }}
+                        style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', userSelect: 'none' }}
+                        title="Clique para selecionar e expandir/recolher. Botão direito para mais ações."
+                      >
+                        <span style={{ color: '#94a3b8', fontFamily: 'monospace', width: 12, textAlign: 'center' }}>
+                          {hasChildren ? (expanded ? '\u25BE' : '\u25B8') : '\u2022'}
+                        </span>
+                        <span style={{ fontSize: 16 }} aria-hidden="true">{expanded ? '\u{1F4C2}' : '\u{1F4C1}'}</span>
+                        {renamingFolderId === folder.id ? (
+                          <input
+                            autoFocus
+                            value={renameValue}
+                            placeholder="Novo nome"
+                            aria-label={`Renomear ${folder.name}`}
+                            onChange={(e) => setRenameValue(e.target.value)}
+                            onClick={(e) => e.stopPropagation()}
+                            onFocus={(e) => e.currentTarget.select()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void submitRenameFolder(folder);
+                              if (e.key === 'Escape') {
+                                renameSettledRef.current = true;
+                                setRenamingFolderId(null);
+                                setRenameValue('');
+                              }
+                            }}
+                            onBlur={() => void submitRenameFolder(folder)}
+                            style={{ ...inputStyle, flex: 1, maxWidth: 260, height: 26 }}
+                          />
+                        ) : (
+                          <span
+                            style={{ fontWeight: 600 }}
+                            onDoubleClick={(e) => {
+                              if (!isWriter) return;
+                              e.stopPropagation();
+                              startRenameFolder(folder);
+                            }}
+                            title={isWriter ? 'Clique duplo para renomear' : undefined}
+                          >
+                            {folder.name}
                           </span>
-                          <span style={{ fontSize: 18 }} aria-hidden="true">{expanded ? '\u{1F4C2}' : '\u{1F4C1}'}</span>
-                          <span style={{ fontWeight: 600 }}>{folder.name}</span>
-                          <span style={{ fontSize: 11, color: '#93c5fd', border: '1px solid #1d4ed8', borderRadius: 999, padding: '1px 6px' }}>
-                            {linkedModels.length} {linkedModels.length === 1 ? 'modelo' : 'modelos'}
+                        )}
+                        <span style={{ fontSize: 11, color: '#93c5fd', border: '1px solid #1d4ed8', borderRadius: 999, padding: '1px 6px' }}>
+                          {linkedModels.length}
+                        </span>
+                        {isWriter && (
+                          <span
+                            style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 2 }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              style={folderActionStyle}
+                              title={`Nova subpasta em “${folder.name}”`}
+                              aria-label={`Nova subpasta em ${folder.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                startCreateFolder(folder.id);
+                              }}
+                            >
+                              {'\uFF0B'}
+                            </button>
+                            <button
+                              type="button"
+                              style={folderActionStyle}
+                              title="Mais ações desta pasta"
+                              aria-label={`Ações de ${folder.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                setContextMenu({ x: rect.left, y: rect.bottom, folderId: folder.id });
+                              }}
+                            >
+                              {'\u22EF'}
+                            </button>
                           </span>
-                          <div style={smallMuted}>{folder.id}</div>
-                          {folder.parentId && (
-                            <div style={{ ...smallMuted, fontSize: 11 }}>
-                              Subpasta de: {folders.find((f) => f.id === folder.parentId)?.name ?? folder.parentId}
-                            </div>
-                          )}
-                        </div>
-                    {isWriter && (
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                        <button
-                          onClick={async () => {
-                            const name = window.prompt('Novo nome:', folder.name);
-                            if (!name || !name.trim()) return;
-                            try {
-                              const updated = await updateFolder(folder.id, { name: name.trim() });
-                              setFolders((previous) =>
-                                previous.map((item) => (item.id === updated.id ? updated : item))
-                              );
-                              setFolders(await listFolders(orgId));
-                            } catch (err) {
-                              setError(err instanceof Error ? err.message : String(err));
-                            }
-                          }}
-                          style={buttonStyle}
-                        >
-                          {'\u270F\uFE0F'} Renomear
-                        </button>
-                        <select
-                          value={folder.parentId ?? ''}
-                          onChange={async (e) => {
-                            const newParent = e.target.value || null;
-                            if (newParent === (folder.parentId ?? null)) return;
-                            try {
-                              const updated = await updateFolder(folder.id, { parentId: newParent });
-                              // Atualiza imediatamente para a hierarquia refletir
-                              // o novo pai, e depois confirma com o servidor.
-                              setFolders((previous) =>
-                                previous.map((item) => (item.id === updated.id ? updated : item))
-                              );
-                              setFolders(await listFolders(orgId));
-                              setError(null);
-                            } catch (err) {
-                              setError(err instanceof Error ? err.message : String(err));
-                            }
-                          }}
-                          style={inputStyle}
-                          title="Mover para pasta pai"
-                        >
-                          <option value="">Pasta raiz</option>
-                          {folderTree
-                            .filter(
-                              (f) =>
-                                f.id !== folder.id && !descendantIds(folder.id).has(f.id)
-                            )
-                            .map((f) => (
-                              <option key={f.id} value={f.id}>{'\u00a0'.repeat(folderDepth(f) * 2)}{f.name}</option>
-                            ))}
-                        </select>
-                        <button
-                          onClick={async () => {
-                            if (!window.confirm('Excluir a pasta "' + folder.name + '"?')) return;
-                            await deleteFolder(folder.id);
-                            setFolders(await listFolders(orgId));
-                          }}
-                          style={dangerButtonStyle}
-                        >
-                          {'\u{1F5D1}\uFE0F'} Excluir
-                        </button>
+                        )}
                       </div>
-                    )}
-                    </div>
+                      {inlineCreate && inlineCreate.parentId === folder.id && (
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', padding: '4px 8px 4px 38px' }}>
+                          <span aria-hidden="true">{'\u{1F4C1}'}</span>
+                          <span style={{ ...smallMuted, whiteSpace: 'nowrap' }}>
+                            Subpasta de “{folder.name}”:
+                          </span>
+                          <input
+                            autoFocus
+                            value={inlineCreateName}
+                            placeholder="Nome da subpasta"
+                            onChange={(e) => setInlineCreateName(e.target.value)}
+                            onClick={(e) => e.stopPropagation()}
+                            onFocus={(e) => e.currentTarget.scrollIntoView({ block: 'nearest' })}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void submitCreateFolder();
+                              if (e.key === 'Escape') setInlineCreate(null);
+                            }}
+                            onBlur={() => void submitCreateFolder()}
+                            style={{ ...inputStyle, flex: 1, maxWidth: 320 }}
+                          />
+                        </div>
+                      )}
                       {expanded && (
-                        <div style={{ marginTop: 12, borderTop: '1px solid #2a2f3a', paddingTop: 12, display: 'grid', gap: 8 }}>
+                        <div style={{ marginLeft: 38, paddingBottom: 8, display: 'grid', gap: 6 }}>
                           {linkedModels.length === 0 && (
-                            <div style={smallMuted}>Nenhum modelo vinculado a esta pasta.</div>
+                            <div style={{ ...smallMuted, fontSize: 12 }}>Nenhum modelo nesta pasta.</div>
                           )}
                           {linkedModels.map((item) => (
                             <div
                               key={item.id}
-                              style={{ background: '#0f1115', border: '1px solid #2a2f3a', borderRadius: 6, padding: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+                              draggable={isWriter}
+                              onDragStart={(e) => {
+                                e.stopPropagation();
+                                e.dataTransfer.setData('text/model-id', item.id);
+                                e.dataTransfer.effectAllowed = 'move';
+                                setDragKind('model');
+                              }}
+                              onDragEnd={() => {
+                                setDropTargetId(null);
+                                setDragKind(null);
+                              }}
+                              style={{ background: '#0f1115', border: '1px solid #2a2f3a', borderRadius: 6, padding: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', cursor: isWriter ? 'grab' : 'default' }}
+                              title={isWriter ? 'Arraste para outra pasta para mover este modelo' : undefined}
                             >
                               <div>
                                 <div style={{ fontWeight: 600 }}>{'\u{1F4C4}'} {item.title}</div>
@@ -2090,7 +2434,19 @@ export default function App() {
                       .map((item) => (
                         <div
                           key={item.id}
-                          style={{ background: '#1a1d27', border: '1px solid #2a2f3a', borderRadius: 8, padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}
+                          draggable={isWriter}
+                          onDragStart={(e) => {
+                            e.stopPropagation();
+                            e.dataTransfer.setData('text/model-id', item.id);
+                            e.dataTransfer.effectAllowed = 'move';
+                            setDragKind('model');
+                          }}
+                          onDragEnd={() => {
+                            setDropTargetId(null);
+                            setDragKind(null);
+                          }}
+                          style={{ background: '#1a1d27', border: '1px solid #2a2f3a', borderRadius: 8, padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', cursor: isWriter ? 'grab' : 'default' }}
+                          title={isWriter ? 'Arraste para uma pasta para vinculá-lo' : undefined}
                         >
                           <div>
                             <div style={{ fontWeight: 600 }}>
@@ -2163,8 +2519,108 @@ export default function App() {
                   </div>
                 </div>
               )}
-                {folders.length === 0 && <div style={{ color: '#7b8290' }}>Nenhuma pasta.</div>}
+                {folders.length === 0 && (
+                  <div style={{ color: '#7b8290', padding: '24px 8px', textAlign: 'center', border: '1px dashed #2a2f3a', borderRadius: 8 }}>
+                    Nenhuma pasta. Clique com o botão direito ou use “+ Nova pasta”.
+                  </div>
+                )}
               </div>
+
+              {contextMenu && isWriter && (
+                <div
+                  style={{
+                    position: 'fixed',
+                    top: contextMenu.y,
+                    left: contextMenu.x,
+                    zIndex: 2000,
+                    minWidth: 200,
+                    padding: 4,
+                    background: '#1a1d27',
+                    border: '1px solid #3b82f6',
+                    borderRadius: 6,
+                    boxShadow: '0 8px 24px rgba(0,0,0,0.55)',
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  onContextMenu={(e) => e.preventDefault()}
+                >
+                  {contextMenu.folderId === null ? (
+                    <div
+                      role="menuitem"
+                      style={menuItemStyle}
+                      onClick={() => startCreateFolder(null)}
+                      onMouseEnter={highlightMenuItem}
+                      onMouseLeave={resetMenuItem}
+                    >
+                      {'\u{1F4C1}'} Nova pasta
+                    </div>
+                  ) : (
+                    (() => {
+                      const target = folders.find((f) => f.id === contextMenu.folderId);
+                      if (!target) return null;
+                      return (
+                        <>
+                          <div
+                            style={{
+                              padding: '6px 12px 8px',
+                              fontSize: 11,
+                              color: '#7b8290',
+                              borderBottom: '1px solid #2a2f3a',
+                              marginBottom: 4,
+                              maxWidth: 240,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={target.name}
+                          >
+                            Pasta: {target.name}
+                          </div>
+                          <div
+                            role="menuitem"
+                            style={menuItemStyle}
+                            onClick={() => startCreateFolder(target.id)}
+                            onMouseEnter={highlightMenuItem}
+                            onMouseLeave={resetMenuItem}
+                          >
+                            {'\u{1F4C1}'} Nova subpasta em “{target.name}”
+                          </div>
+                          <div
+                            role="menuitem"
+                            style={menuItemStyle}
+                            onClick={() => {
+                              setContextMenu(null);
+                              void openCreateModel(target.id);
+                            }}
+                            onMouseEnter={highlightMenuItem}
+                            onMouseLeave={resetMenuItem}
+                          >
+                            {'\u{1F4C4}'} Novo modelo aqui
+                          </div>
+                          <div
+                            role="menuitem"
+                            style={menuItemStyle}
+                            onClick={() => startRenameFolder(target)}
+                            onMouseEnter={highlightMenuItem}
+                            onMouseLeave={resetMenuItem}
+                          >
+                            {'\u270F\uFE0F'} Renomear
+                          </div>
+                          <div style={{ height: 1, background: '#2a2f3a', margin: '4px 0' }} />
+                          <div
+                            role="menuitem"
+                            style={{ ...menuItemStyle, color: '#f87171' }}
+                            onClick={() => void removeFolder(target)}
+                            onMouseEnter={highlightMenuItem}
+                            onMouseLeave={resetMenuItem}
+                          >
+                            {'\u{1F5D1}\uFE0F'} Excluir
+                          </div>
+                        </>
+                      );
+                    })()
+                  )}
+                </div>
+              )}
             </div>
           )}
 

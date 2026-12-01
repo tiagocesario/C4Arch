@@ -3,6 +3,11 @@ import type { Response } from 'express';
 import { AuthenticatedRequest } from '../auth/middleware.js';
 import { getOrgResourceAccess, getOrgRole, isValidUuid, isWriterRole } from '../auth/access.js';
 
+/** Erro 23505 = violação de unicidade (mesmo nome no mesmo nível). */
+function isDuplicateError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: string }).code === '23505';
+}
+
 export class FolderController {
   static async list(req: AuthenticatedRequest, res: Response) {
     const { orgId } = req.query as { orgId?: string };
@@ -61,6 +66,11 @@ export class FolderController {
       );
       return res.status(201).json(result.rows[0]);
     } catch (err) {
+      if (isDuplicateError(err)) {
+        return res
+          .status(409)
+          .json({ error: 'Já existe uma pasta com esse nome neste nível' });
+      }
       console.error('[folders] create error', err);
       return res.status(500).json({ error: 'Erro ao criar pasta' });
     }
@@ -151,6 +161,11 @@ export class FolderController {
       );
       return res.json(result.rows[0]);
     } catch (err) {
+      if (isDuplicateError(err)) {
+        return res
+          .status(409)
+          .json({ error: 'Já existe uma pasta com esse nome neste nível' });
+      }
       console.error('[folders] update error', err);
       return res.status(500).json({ error: 'Erro ao atualizar pasta' });
     }
